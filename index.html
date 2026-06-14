@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en" class="bg-black">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Travel Tracker</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        .view { display: none; }
+        .active-view { display: block; }
+        #map { height: 100%; width: 100%; }
+        .leaflet-tile-pane { filter: invert(90%) hue-rotate(180deg) brightness(0.9) contrast(1.2); }
+        
+        #stats-modal { background-color: #000 !important; }
+
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes fadeOut { from { opacity: 1; } to { opacity: 0; } }
+        @keyframes slideUp { from { transform: translateY(20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+        
+        .animate-fade-in { animation: fadeIn 0.3s ease-out forwards; }
+        .animate-fade-out { animation: fadeOut 0.3s ease-out forwards; }
+        .animate-slide-up { animation: slideUp 0.4s ease-out; }
+    </style>
+</head>
+<body class="bg-black text-neutral-200 overflow-hidden">
+
+    <header class="fixed top-0 w-full z-50 p-4 bg-black/90 backdrop-blur-md border-b border-neutral-800 flex justify-between items-center transition-all">
+        <h1 class="font-bold tracking-tight text-white">Journal</h1>
+        <button onclick="toggleStats()" id="stats" class="text-xs font-mono bg-neutral-900 px-3 py-1 rounded-full border border-neutral-800 hover:bg-neutral-800 transition">0 Total Trips</button>
+    </header>
+
+    <div id="stats-modal" class="fixed inset-0 z-[500] hidden p-6 overflow-y-auto">
+        <div class="max-w-md mx-auto pt-10 animate-slide-up">
+            <div class="flex justify-between items-center mb-6">
+                <h2 class="text-2xl font-bold text-white">Travel Stats</h2>
+                <button onclick="toggleStats()" class="text-neutral-500 text-lg hover:text-white">Close</button>
+            </div>
+            <div id="stats-content" class="space-y-4"></div>
+        </div>
+    </div>
+
+    <main class="pt-20 pb-24 h-screen w-full">
+        <div id="view-map" class="view active-view h-full w-full">
+            <div id="map" class="bg-neutral-900"></div>
+        </div>
+
+        <div id="view-trips" class="view px-4 h-full overflow-y-auto animate-fade-in">
+            <div id="trip-list" class="grid grid-cols-2 gap-4 my-6 pb-8"></div>
+            
+            <div class="bg-neutral-900 p-5 rounded-3xl border border-neutral-800 mb-20">
+                <h2 class="text-lg font-semibold text-white mb-4">Add New Trip</h2>
+                <input type="text" id="trip-country" oninput="checkItaly()" placeholder="Country" class="w-full bg-black p-4 rounded-xl border border-neutral-800 mb-3 text-white focus:ring-1 focus:ring-neutral-500 outline-none">
+                <select id="italy-region" class="w-full bg-black p-4 rounded-xl border border-neutral-800 mb-3 text-white hidden">
+                    <option value="">Select Region</option>
+                    <option value="Lombardy">Lombardy</option><option value="Tuscany">Tuscany</option><option value="Sicily">Sicily</option>
+                    <option value="Lazio">Lazio</option><option value="Veneto">Veneto</option><option value="Piedmont">Piedmont</option>
+                </select>
+                <input type="date" id="trip-date" class="w-full bg-black p-4 rounded-xl border border-neutral-800 mb-3 text-white">
+                <input type="text" id="trip-duration" placeholder="Duration (e.g. 5 days)" class="w-full bg-black p-4 rounded-xl border border-neutral-800 mb-4 text-white">
+                <button onclick="addTrip()" class="w-full bg-white text-black p-4 rounded-xl font-bold hover:bg-neutral-200 transition">Save Trip</button>
+            </div>
+        </div>
+
+        <div id="view-photos" class="view px-4 h-full overflow-y-auto pt-4 animate-fade-in">
+            <input type="file" id="photo-input" accept="image/*" class="hidden" onchange="addPhoto()">
+            <label for="photo-input" class="fixed bottom-24 right-6 w-14 h-14 bg-white text-black rounded-full flex items-center justify-center text-2xl font-bold shadow-lg shadow-white/10 z-50 cursor-pointer transition-transform active:scale-90 hover:bg-neutral-200">
+                +
+            </label>
+            <div id="gallery" class="pb-24 space-y-6"></div>
+        </div>
+    </main>
+
+    <nav class="fixed bottom-0 left-0 right-0 bg-neutral-950 border-t border-neutral-800 flex justify-around p-4 z-50">
+        <button onclick="showView('view-map')" class="p-3 text-neutral-500 active:text-white transition">Map</button>
+        <button onclick="showView('view-trips')" class="p-3 text-neutral-500 active:text-white transition">Trips</button>
+        <button onclick="showView('view-photos')" class="p-3 text-neutral-500 active:text-white transition">Photos</button>
+    </nav>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        const map = L.map('map', { zoomControl: false }).setView([20, 0], 2);
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', { attribution: '' }).addTo(map);
+        const markerLayer = L.layerGroup().addTo(map);
+
+        let trips = JSON.parse(localStorage.getItem('myTrips') || '[]');
+        let photos = JSON.parse(localStorage.getItem('myPhotos') || '[]');
+
+        function toggleStats() {
+            const modal = document.getElementById('stats-modal');
+            if (modal.classList.contains('hidden')) {
+                modal.classList.remove('hidden', 'animate-fade-out');
+                modal.classList.add('animate-fade-in');
+                renderStats();
+            } else {
+                modal.classList.remove('animate-fade-in');
+                modal.classList.add('animate-fade-out');
+                setTimeout(() => modal.classList.add('hidden'), 300);
+            }
+        }
+
+        function renderStats() {
+            const content = document.getElementById('stats-content');
+            const uniqueCountries = new Set(trips.map(t => t.country.toLowerCase().trim()));
+            const italyRegions = new Set(trips.filter(t => t.country.toLowerCase().trim() === 'italy' && t.region && t.region.trim() !== '').map(t => t.region.trim()));
+            
+            const europe = ['italy', 'france', 'germany', 'spain', 'united kingdom', 'switzerland', 'austria', 'belgium', 'netherlands', 'greece', 'portugal', 'poland', 'sweden', 'norway', 'denmark', 'finland', 'ireland', 'czech republic', 'hungary', 'romania', 'bulgaria', 'croatia', 'serbia', 'slovenia', 'slovakia', 'estonia', 'latvia', 'lithuania', 'malta', 'cyprus', 'iceland', 'luxembourg', 'liechtenstein', 'monaco', 'andorra', 'san marino', 'vatican city', 'albania', 'bosnia and herzegovina', 'montenegro', 'north macedonia', 'moldova', 'ukraine', 'belarus'];
+            
+            const visitedEurope = [...uniqueCountries].filter(c => europe.includes(c)).length;
+            const worldPercent = (Math.min(uniqueCountries.size, 195) / 195 * 100).toFixed(1);
+            const europePercent = (Math.min(visitedEurope, 44) / 44 * 100).toFixed(1);
+            const italyPercent = (Math.min(italyRegions.size, 20) / 20 * 100).toFixed(1);
+
+            content.innerHTML = `
+                <div class="bg-neutral-900 p-5 rounded-2xl border border-neutral-800 transition-all hover:scale-[1.02]">
+                    <h3 class="text-neutral-400 mb-1">World Coverage</h3>
+                    <p class="text-3xl font-bold text-white mb-2">${worldPercent}%</p>
+                    <div class="w-full bg-black h-2 rounded-full overflow-hidden"><div class="bg-blue-500 h-full transition-all duration-1000" style="width:${worldPercent}%"></div></div>
+                </div>
+                <div class="bg-neutral-900 p-5 rounded-2xl border border-neutral-800 transition-all hover:scale-[1.02]">
+                    <h3 class="text-neutral-400 mb-1">Europe Coverage</h3>
+                    <p class="text-3xl font-bold text-white mb-2">${europePercent}%</p>
+                    <div class="w-full bg-black h-2 rounded-full overflow-hidden"><div class="bg-emerald-500 h-full transition-all duration-1000" style="width:${europePercent}%"></div></div>
+                </div>
+                <div class="bg-neutral-900 p-5 rounded-2xl border border-neutral-800 transition-all hover:scale-[1.02]">
+                    <h3 class="text-neutral-400 mb-1">Italy Regions</h3>
+                    <p class="text-3xl font-bold text-white mb-2">${italyPercent}%</p>
+                    <div class="w-full bg-black h-2 rounded-full overflow-hidden"><div class="bg-rose-500 h-full transition-all duration-1000" style="width:${italyPercent}%"></div></div>
+                </div>
+            `;
+        }
+
+        function checkItaly() {
+            const country = document.getElementById('trip-country').value.toLowerCase();
+            document.getElementById('italy-region').classList.toggle('hidden', country !== 'italy');
+        }
+
+        function addTrip() {
+            const country = document.getElementById('trip-country').value;
+            const region = document.getElementById('italy-region').value;
+            const date = document.getElementById('trip-date').value;
+            const duration = document.getElementById('trip-duration').value;
+            if (!country || !date) return;
+            const trip = { id: Date.now(), country, region, date, duration, lat: map.getCenter().lat, lng: map.getCenter().lng };
+            trips.push(trip);
+            localStorage.setItem('myTrips', JSON.stringify(trips));
+            renderTrips();
+            showView('view-map');
+        }
+
+        function showView(viewId) {
+            document.querySelectorAll('.view').forEach(v => v.classList.remove('active-view'));
+            document.getElementById(viewId).classList.add('active-view');
+            if(viewId === 'view-map') setTimeout(() => map.invalidateSize(), 100);
+            if(viewId === 'view-photos') renderGallery();
+        }
+
+        function addPhoto() {
+            const file = document.getElementById('photo-input').files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                photos.push({ id: Date.now(), src: e.target.result, tripId: trips.length > 0 ? trips[trips.length-1].id : null });
+                localStorage.setItem('myPhotos', JSON.stringify(photos));
+                renderGallery();
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function renderGallery() {
+            const gallery = document.getElementById('gallery');
+            gallery.innerHTML = photos.length === 0 ? '<div class="text-center text-neutral-500 mt-10 italic">No photos yet</div>' : '';
+            trips.forEach(trip => {
+                const p = photos.filter(x => x.tripId === trip.id);
+                if (p.length > 0) gallery.innerHTML += `<div class="animate-fade-in"><h3 class="text-white font-bold mb-2">${trip.country}</h3><div class="grid grid-cols-2 gap-3">${p.map(x => `<img src="${x.src}" class="rounded-xl w-full h-32 object-cover border border-neutral-800">`).join('')}</div></div>`;
+            });
+        }
+
+        function renderTrips() {
+            const list = document.getElementById('trip-list');
+            list.innerHTML = '';
+            markerLayer.clearLayers();
+            trips.sort((a,b) => new Date(b.date) - new Date(a.date)).forEach(t => {
+                list.innerHTML += `<div class="bg-neutral-900 p-4 rounded-3xl border border-neutral-800 flex flex-col justify-between aspect-square transition hover:scale-[1.02]"><h3 class="font-bold text-white">${t.country}</h3><p class="text-xs text-neutral-500">${t.date}</p></div>`;
+                if (t.lat && t.lng) L.marker([t.lat, t.lng]).addTo(markerLayer).bindPopup(t.country);
+            });
+            document.getElementById('stats').innerText = `${trips.length} Trips`;
+        }
+
+        renderTrips();
+    </script>
+</body>
+</html>
